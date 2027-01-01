@@ -19,6 +19,7 @@ pub struct TermWeight {
     index_record_option: IndexRecordOption,
     similarity_weight: Bm25Weight,
     scoring_enabled: bool,
+    pub(super) block_maxima: Option<std::sync::Arc<crate::query::bm25_block_maxima::BlockMaxima>>,
 }
 
 enum TermOrEmptyOrAllScorer {
@@ -196,6 +197,7 @@ impl TermWeight {
             index_record_option,
             similarity_weight,
             scoring_enabled,
+            block_maxima: None,
         }
     }
 
@@ -244,9 +246,11 @@ impl TermWeight {
 
         let fieldnorm_reader = self.fieldnorm_reader(reader)?;
         let similarity_weight = self.similarity_weight.boost_by(boost);
-        Ok(TermOrEmptyOrAllScorer::TermScorer(Box::new(
-            TermScorer::new(segment_postings, fieldnorm_reader, similarity_weight),
-        )))
+        let mut scorer = TermScorer::new(segment_postings, fieldnorm_reader, similarity_weight);
+        if let Some(table) = &self.block_maxima {
+            scorer.bounds = table.bounds(reader.segment_id(), &term_info, scorer.bm25_weight());
+        }
+        Ok(TermOrEmptyOrAllScorer::TermScorer(Box::new(scorer)))
     }
 
     fn fieldnorm_reader(&self, segment_reader: &SegmentReader) -> crate::Result<FieldNormReader> {
